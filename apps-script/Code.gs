@@ -1,6 +1,6 @@
 /**
  * ICTD Digital File Library — Google Apps Script backend
- * Version 2.7 (2026-12-10)
+ * Version 2.8 (2026-12-10)
  *
  * Container-bound script: create a Google Sheet, open Extensions > Apps Script,
  * paste this file as Code.gs (and appsscript.json), run setup() once, then deploy as a Web app.
@@ -12,7 +12,7 @@
  *                 then the user is looked up in AllowedUsers (Admin / Editor / Viewer).
  */
 
-var VERSION = '2.7';
+var VERSION = '2.8';
 
 /**
  * Paste your OAuth Web Client ID here. setup() / finishSetup() write it into the

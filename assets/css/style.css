@@ -363,6 +363,12 @@ table.autbl td{font-size:13px}
 .subfolders-wrap .folders.sub{display:flex;flex-wrap:wrap;gap:16px;padding:4px 2px}
 .subfolders-wrap .manila .nm{color:#4a3b12}
 .manila .subcnt{position:absolute;top:8px;inset-inline-start:10px;display:inline-flex;align-items:center;gap:3px;font-size:11.5px;font-weight:800;color:#6a5412;background:rgba(255,255,255,.72);border-radius:999px;padding:1px 7px}
+/* "New subfolder" add-card sits on the light page (not the dark drawer) — make it legible */
+.subfolders-wrap .manila.add{background:var(--purple-light);border:2px dashed var(--purple);color:var(--purple-dark);box-shadow:none}
+.subfolders-wrap .manila.add:hover{background:#efe7fb}
+.subfolders-wrap .manila.add .ic{color:var(--purple)}
+:root[data-theme="dark"] .subfolders-wrap .manila.add{background:rgba(124,92,214,.14);border-color:var(--purple);color:#d9c9f5}
+:root[data-theme="dark"] .subfolders-wrap .manila.add .ic{color:#c9b8ec}
 .manila .subcnt .ic{width:12px;height:12px}
 :root[data-theme="dark"] .manila .subcnt{background:rgba(0,0,0,.28);color:#f0dca0}
 :root[data-theme="dark"] .subfolders-wrap .manila .nm{color:#4a3b12}

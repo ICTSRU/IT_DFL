@@ -2,6 +2,10 @@
 
 Version numbers use one digit after the decimal point (… 1.9 → 2.0).
 
+## v2.8 — 2026-12-10
+
+- Fixed low-contrast text on the **"New subfolder / مجلد فرعي جديد"** add-card: it inherited the white-on-dark styling meant for the drawer background, making it nearly invisible on the light subfolder section. It now uses readable purple text, border and icon (with a dark-mode variant).
+
 ## v2.7 — 2026-12-10
 
 - Added **nested folders**: you can now create a folder inside any folder, to any depth. A folder view now shows its **subfolders** (with a "+ New subfolder" card for editors) above its documents, and the breadcrumb walks the full parent chain (Cabinet › Drawer › Folder › Subfolder › …).
