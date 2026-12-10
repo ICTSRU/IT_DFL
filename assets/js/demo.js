@@ -21,9 +21,17 @@
   folderDefs.forEach(function (d) {
     for (var i = 1; i < d.length; i++) {
       folders.push({ id: 'FLD-' + ('000' + (folders.length + 1)).slice(-4), drawerId: 'DRW-000' + d[0], nameAr: d[i][0], nameEn: d[i][1], order: i, active: true,
-        access: 'open', myRole: 'Admin', canManage: true, canEdit: true });
+        access: 'open', myRole: 'Admin', canManage: true, canEdit: true, parentId: '' });
     }
   });
+  // sample nested subfolders under "Active Projects" (folders[6]) to showcase the tree
+  (function () {
+    var p = folders[6];
+    [['مشروع السحابة', 'Cloud Project'], ['مشروع الشبكة', 'Network Project']].forEach(function (nm, i) {
+      folders.push({ id: 'FLD-' + ('000' + (folders.length + 1)).slice(-4), drawerId: p.drawerId, nameAr: nm[0], nameEn: nm[1], order: i + 1, active: true,
+        access: 'open', myRole: 'Admin', canManage: true, canEdit: true, parentId: p.id });
+    });
+  })();
   // demo per-folder grants: { folderId: [ {email,name,role,active} ] }
   var GRANTS = {};
   folders[1].access = 'restricted';
@@ -69,18 +77,27 @@
         switch (action) {
           case 'bootstrap':
             return resolve(JSON.parse(JSON.stringify({ user: { email: 'demo@sr.edu.sa', name: 'Demo User', role: 'Admin' },
-              config: { libraryName: 'ICTD Digital File Library', maxUploadMB: 40, defaultConf: 'Internal', version: '2.6' }, drawers: drawers, folders: folders, documents: docs })));
+              config: { libraryName: 'ICTD Digital File Library', maxUploadMB: 40, defaultConf: 'Internal', version: '2.7' }, drawers: drawers, folders: folders, documents: docs })));
           case 'addDrawer': var d = { id: nid('DRW'), nameAr: p.nameAr, nameEn: p.nameEn, icon: p.icon, color: p.color, order: drawers.length + 1, active: true, description: p.description || '' };
             drawers.push(d); return resolve(d);
           case 'updateDrawer': i = find(drawers, p.id); Object.assign(drawers[i], { nameAr: p.nameAr, nameEn: p.nameEn, icon: p.icon, color: p.color, description: p.description, active: !!p.active, order: Number(p.order) || drawers[i].order }); return resolve(drawers[i]);
-          case 'addFolder': var f = { id: nid('FLD'), drawerId: p.drawerId, nameAr: p.nameAr, nameEn: p.nameEn, order: 99, active: true }; folders.push(f); return resolve(f);
+          case 'addFolder': {
+            var par = p.parentId ? find(folders, p.parentId) : -1;
+            var dId = par >= 0 ? folders[par].drawerId : p.drawerId;
+            var f = { id: nid('FLD'), drawerId: dId, parentId: p.parentId || '', nameAr: p.nameAr, nameEn: p.nameEn, order: 99, active: true, access: 'open', myRole: 'Admin', canManage: true, canEdit: true };
+            folders.push(f); return resolve(f);
+          }
           case 'deleteFolder': {
-            var fdocs = docs.filter(function (d) { return d.folderId === p.id; });
-            if (fdocs.length && !p.force) return reject({ code: 'HAS_DOCS', message: String(fdocs.length) });
+            // gather subtree (folder + descendants)
+            var kidsOf = {}; folders.forEach(function (x) { (kidsOf[x.parentId || ''] = kidsOf[x.parentId || ''] || []).push(x.id); });
+            var ids = {}, q = [p.id]; while (q.length) { var c = q.shift(); ids[c] = 1; (kidsOf[c] || []).forEach(function (k) { q.push(k); }); }
+            var subCount = Object.keys(ids).length - 1;
+            var fdocs = docs.filter(function (d) { return ids[d.folderId]; });
+            if ((fdocs.length || subCount) && !p.force) return reject({ code: 'HAS_DOCS', message: String(fdocs.length) + (subCount ? '+' + subCount + 'f' : '') });
             var delIds = fdocs.map(function (d) { return d.id; });
-            docs = docs.filter(function (d) { return d.folderId !== p.id; });
-            folders = folders.filter(function (f) { return f.id !== p.id; });
-            return resolve({ id: p.id, deletedDocs: delIds });
+            docs = docs.filter(function (d) { return !ids[d.folderId]; });
+            folders = folders.filter(function (f) { return !ids[f.id]; });
+            return resolve({ id: p.id, deletedDocs: delIds, deletedFolders: Object.keys(ids) });
           }
           case 'updateFolder': i = find(folders, p.id); Object.assign(folders[i], { nameAr: p.nameAr, nameEn: p.nameEn, active: !!p.active, order: Number(p.order) || folders[i].order }); return resolve(folders[i]);
           case 'addDocument':

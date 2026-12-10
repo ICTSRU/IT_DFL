@@ -1,6 +1,6 @@
 /**
  * ICTD Digital File Library — Google Apps Script backend
- * Version 2.6 (2026-11-10)
+ * Version 2.7 (2026-12-10)
  *
  * Container-bound script: create a Google Sheet, open Extensions > Apps Script,
  * paste this file as Code.gs (and appsscript.json), run setup() once, then deploy as a Web app.
@@ -12,7 +12,7 @@
  *                 then the user is looked up in AllowedUsers (Admin / Editor / Viewer).
  */
 
-var VERSION = '2.6';
+var VERSION = '2.7';
 
 /**
  * Paste your OAuth Web Client ID here. setup() / finishSetup() write it into the
@@ -41,7 +41,7 @@ var SHEETS = {
 var HEADERS = {
   Config: ['Key', 'Value', 'Note'],
   Drawers: ['DrawerID', 'NameAr', 'NameEn', 'Icon', 'Color', 'Order', 'Active', 'Description', 'DriveFolderID', 'CreatedBy', 'CreatedAt'],
-  Folders: ['FolderID', 'DrawerID', 'NameAr', 'NameEn', 'Order', 'Active', 'DriveFolderID', 'CreatedBy', 'CreatedAt', 'Access'],
+  Folders: ['FolderID', 'DrawerID', 'NameAr', 'NameEn', 'Order', 'Active', 'DriveFolderID', 'CreatedBy', 'CreatedAt', 'Access', 'ParentID'],
   Documents: ['DocID', 'Title', 'DrawerID', 'FolderID', 'DocDate', 'Owner', 'OwnerEmail', 'Tags', 'Description', 'Version', 'Status',
     'Confidentiality', 'FileName', 'MimeType', 'SizeBytes', 'DriveFileID', 'DriveURL', 'CreatedBy', 'CreatedAt', 'UpdatedBy', 'UpdatedAt', 'Deleted'],
   AllowedUsers: ['Email', 'Name', 'Role', 'Active', 'AddedAt'],
@@ -348,6 +348,20 @@ function ensureAcl_() {
   props.setProperty('acl_ready', '1');
 }
 
+/** Make sure the Folders "ParentID" column exists (one-time, v2.7 nested folders). */
+function ensureFolderTree_() {
+  var props = PropertiesService.getScriptProperties();
+  if (props.getProperty('tree_ready') === '1') return;
+  var fo = ss_().getSheetByName(SHEETS.FOLDERS);
+  if (fo) { var col = HEADERS.Folders.indexOf('ParentID') + 1; if (String(fo.getRange(1, col).getValue()) !== 'ParentID') fo.getRange(1, col).setValue('ParentID'); }
+  props.setProperty('tree_ready', '1');
+}
+
+/** { FolderID: row } for the whole Folders sheet. */
+function foldersById_() {
+  var m = {}; readAll_(SHEETS.FOLDERS).forEach(function (f) { m[f.FolderID] = f; }); return m;
+}
+
 function readGrants_() { try { return readAll_(SHEETS.GRANTS); } catch (e) { return []; } }
 
 /** { folderId: { email: {role, active} } } */
@@ -363,22 +377,45 @@ function grantsIndex_() {
 
 function folderAccessMode_(f) { return String(f.Access || 'open').toLowerCase() === 'restricted' ? 'restricted' : 'open'; }
 
-/** Effective role of user u on folder f: 'Admin' | 'Editor' | 'Viewer' | null (no access). */
-function effFolderRole_(u, f, idx) {
-  if (isAdmin_(u)) return 'Admin';
-  var g = idx[f.FolderID] && idx[f.FolderID][u.email];
-  var grantRole = (g && g.active) ? g.role : null;
-  if (folderAccessMode_(f) === 'restricted') return grantRole; // only granted users (or global admins)
-  var base = u.role === 'Editor' ? 'Editor' : (u.role === 'Viewer' ? 'Viewer' : null);
-  if (!base) return grantRole;
-  if (!grantRole) return base;
-  return RANK[grantRole] >= RANK[base] ? grantRole : base;
+/** Walk a folder's ancestor chain (self first, then parents). */
+function folderChain_(f, byId) {
+  var chain = [], cur = f, guard = 0;
+  while (cur && guard++ < 50) { chain.push(cur); cur = cur.ParentID ? byId[cur.ParentID] : null; }
+  return chain;
 }
-function myFolderRole_(u, f) { return f ? effFolderRole_(u, f, grantsIndex_()) : null; }
+/** True when the folder and every ancestor are "open" (so the global base role applies). */
+function chainOpen_(f, byId) {
+  return folderChain_(f, byId).every(function (c) { return folderAccessMode_(c) !== 'restricted'; });
+}
+/** Highest active grant for u on the folder or any ancestor (grants flow down the tree). */
+function inheritedGrant_(u, f, idx, byId) {
+  var best = null;
+  folderChain_(f, byId).forEach(function (c) {
+    var g = idx[c.FolderID] && idx[c.FolderID][u.email];
+    if (g && g.active && (!best || RANK[g.role] > RANK[best])) best = g.role;
+  });
+  return best;
+}
+/**
+ * Effective role of user u on folder f: 'Admin' | 'Editor' | 'Viewer' | null (no access).
+ * Inheritance: a grant on any ancestor flows down; the global base role (Editor/Viewer) applies
+ * only when the folder and all its ancestors are "open" — one restricted ancestor hides the branch
+ * from everyone but admins and explicitly-granted users.
+ */
+function effFolderRole_(u, f, idx, byId) {
+  if (isAdmin_(u)) return 'Admin';
+  byId = byId || foldersById_();
+  var grant = inheritedGrant_(u, f, idx, byId);
+  var base = chainOpen_(f, byId) ? (u.role === 'Editor' ? 'Editor' : (u.role === 'Viewer' ? 'Viewer' : null)) : null;
+  if (!base) return grant;
+  if (!grant) return base;
+  return RANK[grant] >= RANK[base] ? grant : base;
+}
+function myFolderRole_(u, f) { return f ? effFolderRole_(u, f, grantsIndex_(), foldersById_()) : null; }
 function folderById_(id) { return readAll_(SHEETS.FOLDERS).filter(function (x) { return x.FolderID === id; })[0]; }
 
 function folderOut_(f, myRole) {
-  return { id: f.FolderID, drawerId: f.DrawerID, nameAr: f.NameAr, nameEn: f.NameEn, order: Number(f.Order) || 0, active: bool_(f.Active),
+  return { id: f.FolderID, drawerId: f.DrawerID, parentId: f.ParentID || '', nameAr: f.NameAr, nameEn: f.NameEn, order: Number(f.Order) || 0, active: bool_(f.Active),
     access: folderAccessMode_(f), myRole: myRole || null, canManage: myRole === 'Admin', canEdit: myRole === 'Admin' || myRole === 'Editor' };
 }
 
@@ -413,15 +450,18 @@ function docOut_(u, d, role) {
 function bootstrap_(u, p) {
   ensureAcl_();
   ensureUploadLimit_();
+  ensureFolderTree_();
   if (p.fresh) log_(u, 'signin', '');
   var cfg = getConfig_();
   var admin = isAdmin_(u);
   var idx = grantsIndex_();
   var drawers = readAll_(SHEETS.DRAWERS).filter(function (d) { return admin || bool_(d.Active); });
+  var allFolders = readAll_(SHEETS.FOLDERS);
+  var byId = {}; allFolders.forEach(function (f) { byId[f.FolderID] = f; });
   var folderRole = {}, folders = [];
-  readAll_(SHEETS.FOLDERS).forEach(function (f) {
+  allFolders.forEach(function (f) {
     if (!admin && !bool_(f.Active)) return;
-    var r = effFolderRole_(u, f, idx);
+    var r = effFolderRole_(u, f, idx, byId);
     if (r == null) return;              // no access to this folder
     folderRole[f.FolderID] = r; folders.push(f);
   });
@@ -500,20 +540,39 @@ function updateDrawer_(u, p) {
 }
 
 function addFolder_(u, p) {
-  need_(isEditor_(u), 'Only editors can add folders.');
   var n = names_(p);
   return withLock_(function () {
-    var drawer = readAll_(SHEETS.DRAWERS).filter(function (x) { return x.DrawerID === p.drawerId; })[0];
-    if (!drawer) throw err_('NOT_FOUND', 'Drawer not found.');
-    var siblings = readAll_(SHEETS.FOLDERS).filter(function (x) { return x.DrawerID === drawer.DrawerID; });
-    var parent = ensureDriveFolder_(drawer, SHEETS.DRAWERS, ensureRoot_(), label_(drawer));
+    var all = readAll_(SHEETS.FOLDERS);
+    var parentFolder = p.parentId ? all.filter(function (x) { return x.FolderID === p.parentId; })[0] : null;
+    var drawerId, drawer, driveParent, newRole;
+    if (parentFolder) {
+      // Nested folder: require edit rights on the parent folder, inherit its drawer.
+      if (p.parentId && !parentFolder) throw err_('NOT_FOUND', 'Parent folder not found.');
+      var byId = {}; all.forEach(function (x) { byId[x.FolderID] = x; });
+      var prole = effFolderRole_(u, parentFolder, grantsIndex_(), byId);
+      need_(prole === 'Admin' || prole === 'Editor', 'You do not have permission to add folders here.');
+      drawerId = parentFolder.DrawerID;
+      drawer = readAll_(SHEETS.DRAWERS).filter(function (x) { return x.DrawerID === drawerId; })[0];
+      driveParent = ensureDriveFolder_(parentFolder, SHEETS.FOLDERS, ensureRoot_(), label_(parentFolder));
+      newRole = prole === 'Admin' ? 'Admin' : 'Editor';
+    } else {
+      // Top-level folder under a drawer.
+      need_(isEditor_(u), 'Only editors can add folders.');
+      drawer = readAll_(SHEETS.DRAWERS).filter(function (x) { return x.DrawerID === p.drawerId; })[0];
+      if (!drawer) throw err_('NOT_FOUND', 'Drawer not found.');
+      drawerId = drawer.DrawerID;
+      driveParent = ensureDriveFolder_(drawer, SHEETS.DRAWERS, ensureRoot_(), label_(drawer));
+      newRole = isAdmin_(u) ? 'Admin' : 'Editor';
+    }
+    var parentKey = p.parentId || '';
+    var siblings = all.filter(function (x) { return (x.ParentID || '') === parentKey && x.DrawerID === drawerId; });
     var id = nextId_('FLD');
-    var f = parent.createFolder(label_({ NameEn: n.en, NameAr: n.ar }));
-    var row = { FolderID: id, DrawerID: drawer.DrawerID, NameAr: safe_(n.ar), NameEn: safe_(n.en), Order: siblings.length + 1, Active: true,
-      DriveFolderID: f.getId(), CreatedBy: u.email, CreatedAt: safe_(stamp_().date), Access: 'open' };
+    var f = driveParent.createFolder(label_({ NameEn: n.en, NameAr: n.ar }));
+    var row = { FolderID: id, DrawerID: drawerId, NameAr: safe_(n.ar), NameEn: safe_(n.en), Order: siblings.length + 1, Active: true,
+      DriveFolderID: f.getId(), CreatedBy: u.email, CreatedAt: safe_(stamp_().date), Access: 'open', ParentID: parentKey };
     appendObj_(SHEETS.FOLDERS, row);
-    log_(u, 'add_folder', id + ' ' + (n.en || n.ar));
-    return folderOut_({ FolderID: id, DrawerID: drawer.DrawerID, NameAr: n.ar, NameEn: n.en, Order: row.Order, Active: true, Access: 'open' }, isAdmin_(u) ? 'Admin' : 'Editor');
+    log_(u, 'add_folder', id + ' ' + (n.en || n.ar) + (parentKey ? ' (in ' + parentKey + ')' : ''));
+    return folderOut_({ FolderID: id, DrawerID: drawerId, ParentID: parentKey, NameAr: n.ar, NameEn: n.en, Order: row.Order, Active: true, Access: 'open' }, newRole);
   });
 }
 
@@ -534,29 +593,36 @@ function updateFolder_(u, p) {
 
 function deleteFolder_(u, p) {
   return withLock_(function () {
-    var f = readAll_(SHEETS.FOLDERS).filter(function (x) { return x.FolderID === p.id; })[0];
+    var all = readAll_(SHEETS.FOLDERS);
+    var f = all.filter(function (x) { return x.FolderID === p.id; })[0];
     if (!f) throw err_('NOT_FOUND', 'Folder not found.');
     need_(myFolderRole_(u, f) === 'Admin', 'Only administrators or folder managers can delete this folder.');
-    var docs = readAll_(SHEETS.DOCS).filter(function (d) { return d.FolderID === f.FolderID && !bool_(d.Deleted); });
-    if (docs.length && !p.force) throw err_('HAS_DOCS', String(docs.length));
+    // Gather the whole subtree (this folder + all descendants).
+    var childrenOf = {}; all.forEach(function (x) { (childrenOf[x.ParentID || ''] = childrenOf[x.ParentID || ''] || []).push(x); });
+    var subtree = [], queue = [f], guard = 0;
+    while (queue.length && guard++ < 2000) { var cur = queue.shift(); subtree.push(cur); (childrenOf[cur.FolderID] || []).forEach(function (c) { queue.push(c); }); }
+    var ids = {}; subtree.forEach(function (x) { ids[x.FolderID] = true; });
+    var subCount = subtree.length - 1; // descendant folders
+    var docs = readAll_(SHEETS.DOCS).filter(function (d) { return ids[d.FolderID] && !bool_(d.Deleted); });
+    if ((docs.length || subCount) && !p.force) throw err_('HAS_DOCS', String(docs.length) + (subCount ? '+' + subCount + 'f' : ''));
     var s = stamp_(), deletedDocs = [];
     docs.forEach(function (d) {
       updateRow_(SHEETS.DOCS, d._row, { Deleted: true, UpdatedBy: u.email, UpdatedAt: safe_(s.date + ' ' + s.time) });
       deletedDocs.push(d.DocID);
     });
-    // remove the folder row and any access grants on it
-    sheet_(SHEETS.FOLDERS).deleteRow(f._row);
+    // delete folder rows deepest-row first so row indices stay valid
+    subtree.slice().sort(function (a, b) { return b._row - a._row; }).forEach(function (x) { sheet_(SHEETS.FOLDERS).deleteRow(x._row); });
+    // remove any access grants on any folder in the subtree
     var gsh = ss_().getSheetByName(SHEETS.GRANTS);
-    if (gsh) readGrants_().filter(function (g) { return g.FolderID === f.FolderID; }).sort(function (a, b) { return b._row - a._row; }).forEach(function (g) { gsh.deleteRow(g._row); });
-    // trash the Drive subfolder only if it is now empty
-    if (f.DriveFolderID) {
-      try {
-        var fo = DriveApp.getFolderById(String(f.DriveFolderID));
-        if (!fo.getFiles().hasNext() && !fo.getFolders().hasNext()) fo.setTrashed(true);
-      } catch (e) { /* leave the Drive folder as-is */ }
-    }
-    log_(u, 'delete_folder', f.FolderID + (deletedDocs.length ? ' (+' + deletedDocs.length + ' docs)' : ''));
-    return { id: f.FolderID, deletedDocs: deletedDocs };
+    if (gsh) readGrants_().filter(function (g) { return ids[g.FolderID]; }).sort(function (a, b) { return b._row - a._row; }).forEach(function (g) { gsh.deleteRow(g._row); });
+    // trash each Drive subfolder when it is now empty (deepest first)
+    subtree.forEach(function (x) {
+      if (!x.DriveFolderID) return;
+      try { var fo = DriveApp.getFolderById(String(x.DriveFolderID)); if (!fo.getFiles().hasNext() && !fo.getFolders().hasNext()) fo.setTrashed(true); } catch (e) { /* leave as-is */ }
+    });
+    var deletedFolders = subtree.map(function (x) { return x.FolderID; });
+    log_(u, 'delete_folder', f.FolderID + (subCount ? ' (+' + subCount + ' subfolders)' : '') + (deletedDocs.length ? ' (+' + deletedDocs.length + ' docs)' : ''));
+    return { id: f.FolderID, deletedDocs: deletedDocs, deletedFolders: deletedFolders };
   });
 }
 

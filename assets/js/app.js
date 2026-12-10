@@ -171,15 +171,18 @@
   function reindex() {
     var byOrder = function (a, b) { return (a.order - b.order) || String(a.id).localeCompare(b.id); };
     S.drawers.sort(byOrder); S.folders.sort(byOrder);
-    S.dById = {}; S.fById = {}; S.cnt = { d: {}, f: {} };
+    S.dById = {}; S.fById = {}; S.childF = {}; S.cnt = { d: {}, f: {}, sub: {} };
     S.drawers.forEach(function (d) { S.dById[d.id] = d; });
     S.folders.forEach(function (f) { S.fById[f.id] = f; });
+    S.folders.forEach(function (f) { var pk = f.parentId || ''; (S.childF[pk] = S.childF[pk] || []).push(f); if (pk) S.cnt.sub[pk] = (S.cnt.sub[pk] || 0) + 1; });
     S.docs.forEach(function (d) {
       var dr = S.dById[d.drawerId] || {}, fo = S.fById[d.folderId] || {};
       d._hay = norm([d.title, d.description, d.owner, (d.tags || []).join(' '), dr.nameAr, dr.nameEn, fo.nameAr, fo.nameEn, d.date, d.fileName, d.version].join(' '));
       S.cnt.d[d.drawerId] = (S.cnt.d[d.drawerId] || 0) + 1; S.cnt.f[d.folderId] = (S.cnt.f[d.folderId] || 0) + 1;
     });
   }
+  function folderChildren(id) { return (S.childF[id || ''] || []).slice().sort(function (a, b) { return (a.order - b.order) || String(a.id).localeCompare(b.id); }); }
+  function folderAncestors(f) { var arr = [], cur = f, g = 0; while (cur && g++ < 50) { arr.unshift(cur); cur = cur.parentId ? S.fById[cur.parentId] : null; } return arr; }
   function owners() { var m = {}; S.docs.forEach(function (d) { if (d.owner) m[d.owner] = 1; }); return Object.keys(m).sort(); }
   function tagStats() {
     var m = {}; S.docs.forEach(function (d) { (d.tags || []).forEach(function (g) { var k = g.toLowerCase(); m[k] = m[k] || { tag: g, n: 0 }; m[k].n++; }); });
@@ -373,25 +376,30 @@
     }).join('') + '</ul>' : '<div class="empty">' + esc(t('noRecent')) + '</div>') + '</div>';
   }
 
+  function manilaCard(f) {
+    var sub = nm2(f), kids = S.cnt.sub[f.id] || 0;
+    return '<div class="manila' + (f.active ? '' : ' inactive') + (f.access === 'restricted' ? ' locked' : '') + '" role="button" tabindex="0" data-act="open-folder" data-id="' + esc(f.id) + '"><span class="nm">' +
+      (f.access === 'restricted' ? '<span class="lock" title="' + esc(t('accRestricted')) + '" aria-label="' + esc(t('accRestricted')) + '">' + icon('lock') + '</span>' : '') +
+      '<bdi>' + esc(nm(f)) + '</bdi></span>' +
+      (sub ? '<span class="en"><bdi>' + esc(sub) + '</bdi></span>' : '') +
+      (fManage(f) ? '<button class="icon-btn key" data-act="folder-access" data-id="' + esc(f.id) + '" aria-label="' + esc(t('folderAccess')) + '" title="' + esc(t('folderAccess')) + '">' + icon('key-round') + '</button>' +
+        '<button class="icon-btn pen" data-act="edit-folder" data-id="' + esc(f.id) + '" aria-label="' + esc(t('edit')) + '">' + icon('pencil') + '</button>' +
+        '<button class="icon-btn del2 danger" data-act="del-folder" data-id="' + esc(f.id) + '" aria-label="' + esc(t('delFolder')) + '" title="' + esc(t('delFolder')) + '">' + icon('trash-2') + '</button>' : '') +
+      (kids ? '<span class="subcnt" title="' + esc(t('subfolders')) + '">' + icon('folder') + kids + '</span>' : '') +
+      '<span class="cnt">' + (S.cnt.f[f.id] || 0) + '</span></div>';
+  }
+  function newFolderCard(drawerId, parentId) {
+    return '<div class="manila add" role="button" tabindex="0" data-act="new-folder" data-drawer="' + esc(drawerId || '') + '" data-parent="' + esc(parentId || '') + '"><span>' + icon('folder-plus') + '<br>' + esc(parentId ? t('newSubfolder') : t('newFolder')) + '</span></div>';
+  }
   function viewDrawer(id) {
     var d = S.dById[id]; if (!d) { go('#/'); return ''; }
-    var fl = S.folders.filter(function (f) { return f.drawerId === id; });
+    var fl = folderChildren('').filter(function (f) { return f.drawerId === id; });
     var html = crumbs([[t('cabinet'), '#/'], [nm(d), '']]) +
       '<div class="page-head"><h2>' + icon(iconName(d.icon)) + ' <bdi>' + esc(nm(d)) + '</bdi></h2><span class="chip" style="background:var(--purple-light);color:var(--purple);border-color:var(--border)">' + esc(cntLabel(S.cnt.d[id] || 0)) + '</span><span class="grow"></span>' +
       (isAdmin() ? '<button class="btn secondary" data-act="edit-drawer" data-id="' + esc(id) + '">' + icon('pencil') + esc(t('edit')) + '</button>' : '') + '</div>' +
       '<div class="drawer-open" style="--accent:' + safeColor(d.color) + '"><span class="drawer-plate">' + icon(iconName(d.icon)) + '<bdi>' + esc(nm(d)) + '</bdi></span><div class="folders">';
-    fl.forEach(function (f) {
-      var sub = nm2(f);
-      html += '<div class="manila' + (f.active ? '' : ' inactive') + (f.access === 'restricted' ? ' locked' : '') + '" role="button" tabindex="0" data-act="open-folder" data-id="' + esc(f.id) + '"><span class="nm">' +
-        (f.access === 'restricted' ? '<span class="lock" title="' + esc(t('accRestricted')) + '" aria-label="' + esc(t('accRestricted')) + '">' + icon('lock') + '</span>' : '') +
-        '<bdi>' + esc(nm(f)) + '</bdi></span>' +
-        (sub ? '<span class="en"><bdi>' + esc(sub) + '</bdi></span>' : '') +
-        (fManage(f) ? '<button class="icon-btn key" data-act="folder-access" data-id="' + esc(f.id) + '" aria-label="' + esc(t('folderAccess')) + '" title="' + esc(t('folderAccess')) + '">' + icon('key-round') + '</button>' +
-          '<button class="icon-btn pen" data-act="edit-folder" data-id="' + esc(f.id) + '" aria-label="' + esc(t('edit')) + '">' + icon('pencil') + '</button>' +
-          '<button class="icon-btn del2 danger" data-act="del-folder" data-id="' + esc(f.id) + '" aria-label="' + esc(t('delFolder')) + '" title="' + esc(t('delFolder')) + '">' + icon('trash-2') + '</button>' : '') +
-        '<span class="cnt">' + (S.cnt.f[f.id] || 0) + '</span></div>';
-    });
-    if (isEditor()) html += '<div class="manila add" role="button" tabindex="0" data-act="new-folder" data-id="' + esc(id) + '"><span>' + icon('folder-plus') + '<br>' + esc(t('newFolder')) + '</span></div>';
+    fl.forEach(function (f) { html += manilaCard(f); });
+    if (isEditor()) html += newFolderCard(id, '');
     html += '</div>' + (!fl.length && !isEditor() ? '<div class="empty" style="color:#fff">' + esc(t('emptyDrawer')) + '</div>' : '') + '</div>';
     return html;
   }
@@ -400,7 +408,14 @@
     var f = S.fById[id]; if (!f) { go('#/'); return ''; }
     var d = S.dById[f.drawerId] || {};
     var list = S.docs.filter(function (x) { return x.folderId === id; });
-    return crumbs([[t('cabinet'), '#/'], [nm(d), '#/d/' + d.id], [nm(f), '']]) +
+    var kids = folderChildren(id);
+    var cr = [[t('cabinet'), '#/'], [nm(d), '#/d/' + d.id]];
+    folderAncestors(f).forEach(function (a, i, arr) { cr.push([nm(a), i === arr.length - 1 ? '' : '#/f/' + a.id]); });
+    var showSub = kids.length || fEdit(f);
+    var sub = showSub ? '<div class="subfolders-wrap"><h3 class="sec-h">' + icon('folder-tree') + esc(t('subfolders')) +
+      (kids.length ? ' <span class="chip sm">' + kids.length + '</span>' : '') + '</h3><div class="folders sub">' +
+      kids.map(manilaCard).join('') + (fEdit(f) ? newFolderCard(d.id, id) : '') + '</div></div>' : '';
+    return crumbs(cr) +
       '<div class="page-head"><h2>' + icon('folder-open') + ' <bdi>' + esc(nm(f)) + '</bdi></h2><span class="chip" style="background:var(--purple-light);color:var(--purple);border-color:var(--border)">' + esc(cntLabel(list.length)) + '</span>' +
       (f.access === 'restricted' ? '<span class="chip lockchip">' + icon('lock') + esc(t('accRestricted')) + '</span>' : '') + '<span class="grow"></span>' +
       (fEdit(f) ? '<button class="btn secondary" data-act="import-drive" data-drawer="' + esc(d.id) + '" data-folder="' + esc(id) + '">' + icon('folder-symlink') + esc(t('importDrive')) + '</button>' : '') +
@@ -408,6 +423,8 @@
       (fEdit(f) ? '<button class="btn" data-act="add-doc" data-drawer="' + esc(d.id) + '" data-folder="' + esc(id) + '">' + icon('file-plus') + esc(t('addDoc')) + '</button>' : '') +
       (fManage(f) ? '<button class="btn secondary" data-act="folder-access" data-id="' + esc(id) + '">' + icon('key-round') + esc(t('folderAccess')) + '</button>' : '') +
       (fManage(f) ? '<button class="btn secondary" data-act="edit-folder" data-id="' + esc(id) + '">' + icon('pencil') + esc(t('edit')) + '</button>' : '') + '</div>' +
+      sub +
+      (showSub ? '<h3 class="sec-h">' + icon('file-text') + esc(t('documents')) + (list.length ? ' <span class="chip sm">' + list.length + '</span>' : '') + '</h3>' : '') +
       docTable(list, false, t('emptyFolder'));
   }
 
@@ -746,21 +763,21 @@
       reindex(); closeModal(); renderFilters(); renderView(); toast(t('saved'));
     }).catch(function (e) { btn.disabled = false; handleErr(e, err); });
   }
-  function openFolderForm(f, drawerId) {
-    var edit = !!f; f = f || { nameAr: '', nameEn: '', active: true, order: S.folders.filter(function (x) { return x.drawerId === drawerId; }).length + 1 };
-    FORM = { editId: edit ? f.id : '', drawerId: edit ? f.drawerId : drawerId, kind: 'folder' };
+  function openFolderForm(f, drawerId, parentId) {
+    var edit = !!f; f = f || { nameAr: '', nameEn: '', active: true, order: folderChildren(parentId || '').length + 1 };
+    FORM = { editId: edit ? f.id : '', drawerId: edit ? f.drawerId : drawerId, parentId: edit ? (f.parentId || '') : (parentId || ''), kind: 'folder' };
     var body = '<form id="folderform" novalidate><div class="row2"><div class="field"><label class="f" for="m-nar">' + esc(t('nameAr')) + '</label><input class="in" id="m-nar" maxlength="80" value="' + esc(f.nameAr) + '"></div>' +
       '<div class="field"><label class="f" for="m-nen">' + esc(t('nameEn')) + '</label><input class="in latin" style="display:block" id="m-nen" maxlength="80" value="' + esc(f.nameEn) + '"></div></div>' +
       (edit ? '<div class="row2"><div class="field"><label class="f" for="m-order">' + esc(t('order')) + '</label><input class="in" type="number" id="m-order" value="' + esc(f.order) + '"></div>' +
         '<div class="field"><label class="f"><input type="checkbox" id="m-active"' + (f.active ? ' checked' : '') + '> ' + esc(t('active')) + '</label></div></div>' : '') +
       '<div class="err" id="m-err" role="alert"></div></form>';
-    modal(edit ? t('editFolder') : t('newFolder'), body, '<button class="btn secondary" data-act="close-modal">' + esc(t('cancel')) + '</button><button class="btn" id="m-save" data-act="save-folder">' + icon('check') + esc(t('save')) + '</button>', { cls: 'sm', sticky: true });
+    modal(edit ? t('editFolder') : (FORM.parentId ? t('newSubfolder') : t('newFolder')), body, '<button class="btn secondary" data-act="close-modal">' + esc(t('cancel')) + '</button><button class="btn" id="m-save" data-act="save-folder">' + icon('check') + esc(t('save')) + '</button>', { cls: 'sm', sticky: true });
   }
   function saveFolder() {
     var err = $('#m-err'), btn = $('#m-save'); err.textContent = '';
     var p = { nameAr: $('#m-nar').value.trim(), nameEn: $('#m-nen').value.trim() };
     if (!p.nameAr && !p.nameEn) { err.textContent = t('errRequired'); return; }
-    var action = 'addFolder'; p.drawerId = FORM.drawerId;
+    var action = 'addFolder'; p.drawerId = FORM.drawerId; p.parentId = FORM.parentId || '';
     if (FORM.editId) { action = 'updateFolder'; p.id = FORM.editId; p.order = $('#m-order').value; p.active = $('#m-active').checked; }
     btn.disabled = true;
     api(action, p).then(function (f) {
@@ -769,20 +786,31 @@
     }).catch(function (e) { btn.disabled = false; handleErr(e, err); });
   }
   function folderDocCount(id) { return S.docs.filter(function (d) { return d.folderId === id; }).length; }
+  function subtreeCounts(id) {
+    var folders = 0, queue = [id], g = 0;
+    while (queue.length && g++ < 2000) { var cur = queue.shift(); folderChildren(cur).forEach(function (c) { folders++; queue.push(c.id); }); }
+    return { subfolders: folders };
+  }
   function confirmDeleteFolder(id) {
     var f = S.fById[id]; if (!f) return;
-    var n = folderDocCount(id);
-    var body = '<p><b><bdi>' + esc(nm(f)) + '</bdi></b></p><p>' + (n ? esc(t('folderHasDocs').replace('{n}', n)) : esc(t('confirmDeleteFolder'))) + '</p><div class="err" id="m-err"></div>';
+    var n = folderDocCount(id), subs = subtreeCounts(id).subfolders;
+    var warn = subs ? esc(t('folderHasChildren').replace('{n}', n).replace('{s}', subs)) : (n ? esc(t('folderHasDocs').replace('{n}', n)) : esc(t('confirmDeleteFolder')));
+    var body = '<p><b><bdi>' + esc(nm(f)) + '</bdi></b></p><p>' + warn + '</p><div class="err" id="m-err"></div>';
     modal(t('delFolder'), body,
-      '<button class="btn secondary" data-act="close-modal">' + esc(t('cancel')) + '</button><button class="btn danger" id="m-delfolder" data-act="do-del-folder" data-id="' + esc(id) + '" data-force="' + (n ? '1' : '0') + '">' + icon('trash-2') + esc(t('confirm')) + '</button>',
+      '<button class="btn secondary" data-act="close-modal">' + esc(t('cancel')) + '</button><button class="btn danger" id="m-delfolder" data-act="do-del-folder" data-id="' + esc(id) + '" data-force="' + (n || subs ? '1' : '0') + '">' + icon('trash-2') + esc(t('confirm')) + '</button>',
       { cls: 'sm', focus: false });
   }
   function doDeleteFolder(id, force) {
     var b = $('#m-delfolder'); if (b) b.disabled = true;
+    var f0 = S.fById[id] || {}, upParent = f0.parentId || '', upDrawer = f0.drawerId || '';
     api('deleteFolder', { id: id, force: force }).then(function (r) {
-      S.folders = S.folders.filter(function (x) { return x.id !== r.id; });
+      var gone = {}; (r.deletedFolders || [r.id]).forEach(function (x) { gone[x] = 1; });
+      S.folders = S.folders.filter(function (x) { return !gone[x.id]; });
       if (r.deletedDocs && r.deletedDocs.length) { var del = {}; r.deletedDocs.forEach(function (x) { del[x] = 1; }); S.docs = S.docs.filter(function (d) { return !del[d.id]; }); }
-      reindex(); closeModal(); renderFilters(); renderView(); toast(t('folderDeleted'));
+      reindex(); closeModal(); toast(t('folderDeleted'));
+      // if we were viewing a folder that got removed, step up to its parent (or drawer)
+      if (S.view.name === 'folder' && gone[S.view.id]) { go(upParent ? '#/f/' + upParent : (upDrawer ? '#/d/' + upDrawer : '#/')); }
+      else { renderFilters(); renderView(); }
     }).catch(function (e) {
       if (e && e.code === 'HAS_DOCS') { if (b) { b.disabled = false; b.setAttribute('data-force', '1'); } var x = $('#m-err'); if (x) x.textContent = t('folderHasDocs').replace('{n}', e.message); return; }
       if (b) b.disabled = false; handleErr(e, $('#m-err'));
@@ -950,7 +978,7 @@
     'open-folder': function (el) { go('#/f/' + el.getAttribute('data-id')); },
     'new-drawer': function () { openDrawerForm(null); },
     'edit-drawer': function (el) { openDrawerForm(S.dById[el.getAttribute('data-id')]); },
-    'new-folder': function (el) { openFolderForm(null, el.getAttribute('data-id')); },
+    'new-folder': function (el) { openFolderForm(null, el.getAttribute('data-drawer') || el.getAttribute('data-id'), el.getAttribute('data-parent') || ''); },
     'edit-folder': function (el) { openFolderForm(S.fById[el.getAttribute('data-id')]); },
     'del-folder': function (el) { confirmDeleteFolder(el.getAttribute('data-id')); },
     'do-del-folder': function (el) { doDeleteFolder(el.getAttribute('data-id'), el.getAttribute('data-force') === '1'); },

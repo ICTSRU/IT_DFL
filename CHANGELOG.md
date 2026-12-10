@@ -2,6 +2,15 @@
 
 Version numbers use one digit after the decimal point (… 1.9 → 2.0).
 
+## v2.7 — 2026-12-10
+
+- Added **nested folders**: you can now create a folder inside any folder, to any depth. A folder view now shows its **subfolders** (with a "+ New subfolder" card for editors) above its documents, and the breadcrumb walks the full parent chain (Cabinet › Drawer › Folder › Subfolder › …).
+  - Schema: `Folders` gains a `ParentID` column, added automatically on first run (`ensureFolderTree_`); existing folders stay top-level. Each subfolder gets a matching Google Drive subfolder under its parent's Drive folder.
+  - Folder cards show a subfolder-count badge; drawer view lists only top-level folders.
+- **Access inheritance** for the folder ACL: a grant on any folder flows down to its subfolders, and the global Viewer/Editor role applies to a folder only when it and all of its ancestors are *Open* — one *Restricted* ancestor hides the whole branch from everyone but admins and explicitly-granted users. Each subfolder can still be restricted/granted on its own, layering on top.
+- **Delete cascade**: deleting a folder now removes its entire subtree (all subfolders and their documents) from the index in one confirmed action, with a warning that states how many subfolders and documents are affected; grants on the subtree are cleaned up and empty Drive folders are trashed.
+- Version bumped to 2.7.
+
 ## v2.6 — 2026-11-10
 
 - Added **Import from Drive folder** (استيراد من مجلد Drive) for admins / folder managers (Add/Editor rights on the target folder). Paste a Google Drive folder link and every file already in it is indexed into the chosen library folder **by reference** — files are not moved or copied, so there is no size limit (handles the 474 MB+ videos).
