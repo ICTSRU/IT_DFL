@@ -1,6 +1,6 @@
 /**
  * ICTD Digital File Library — Google Apps Script backend
- * Version 2.8 (2026-12-10)
+ * Version 2.9 (2026-12-13)
  *
  * Container-bound script: create a Google Sheet, open Extensions > Apps Script,
  * paste this file as Code.gs (and appsscript.json), run setup() once, then deploy as a Web app.
@@ -12,7 +12,7 @@
  *                 then the user is looked up in AllowedUsers (Admin / Editor / Viewer).
  */
 
-var VERSION = '2.8';
+var VERSION = '2.9';
 
 /**
  * Paste your OAuth Web Client ID here. setup() / finishSetup() write it into the
@@ -111,6 +111,7 @@ var ACTIONS = {
   addFolder: addFolder_,
   updateFolder: updateFolder_,
   deleteFolder: deleteFolder_,
+  moveFolder: moveFolder_,
   addDocument: addDocument_,
   updateDocument: updateDocument_,
   deleteDocument: deleteDocument_,
@@ -588,6 +589,49 @@ function updateFolder_(u, p) {
     log_(u, 'edit_folder', f.FolderID);
     var fresh = readAll_(SHEETS.FOLDERS).filter(function (x) { return x.FolderID === p.id; })[0];
     return folderOut_(fresh, myFolderRole_(u, fresh));
+  });
+}
+
+// Move a folder (with its entire subtree + documents) under another folder, or to a drawer root.
+function moveFolder_(u, p) {
+  return withLock_(function () {
+    var all = readAll_(SHEETS.FOLDERS);
+    var byId = {}; all.forEach(function (x) { byId[x.FolderID] = x; });
+    var f = byId[p.id];
+    if (!f) throw err_('NOT_FOUND', 'Folder not found.');
+    need_(myFolderRole_(u, f) === 'Admin', 'Only administrators or folder managers can move this folder.');
+    // subtree of the folder being moved (to block moving into itself/a descendant)
+    var childrenOf = {}; all.forEach(function (x) { (childrenOf[x.ParentID || ''] = childrenOf[x.ParentID || ''] || []).push(x); });
+    var sub = {}, q = [f], g = 0; while (q.length && g++ < 2000) { var c = q.shift(); sub[c.FolderID] = true; (childrenOf[c.FolderID] || []).forEach(function (k) { q.push(k); }); }
+    var destParentId = p.destParentId || '', destDrawerId, driveParent;
+    if (destParentId) {
+      var dest = byId[destParentId];
+      if (!dest) throw err_('NOT_FOUND', 'Destination folder not found.');
+      if (sub[destParentId]) throw err_('VALIDATION', 'A folder cannot be moved into itself or one of its own subfolders.');
+      var drole = effFolderRole_(u, dest, grantsIndex_(), byId);
+      need_(drole === 'Admin' || drole === 'Editor', 'You do not have permission to move into the destination folder.');
+      destDrawerId = dest.DrawerID;
+      driveParent = ensureDriveFolder_(dest, SHEETS.FOLDERS, ensureRoot_(), label_(dest));
+    } else {
+      var drawer = readAll_(SHEETS.DRAWERS).filter(function (x) { return x.DrawerID === p.destDrawerId; })[0];
+      if (!drawer) throw err_('NOT_FOUND', 'Destination drawer not found.');
+      need_(isEditor_(u), 'Only editors can move a folder to a drawer root.');
+      destDrawerId = drawer.DrawerID;
+      driveParent = ensureDriveFolder_(drawer, SHEETS.DRAWERS, ensureRoot_(), label_(drawer));
+    }
+    if ((f.ParentID || '') === destParentId && f.DrawerID === destDrawerId) return { id: f.FolderID, parentId: destParentId, drawerId: destDrawerId, movedFolders: [], unchanged: true };
+    var drawerChanged = f.DrawerID !== destDrawerId;
+    updateRow_(SHEETS.FOLDERS, f._row, { ParentID: destParentId, DrawerID: destDrawerId });
+    var movedFolders = [f.FolderID];
+    if (drawerChanged) {
+      all.forEach(function (x) { if (x.FolderID !== f.FolderID && sub[x.FolderID]) { updateRow_(SHEETS.FOLDERS, x._row, { DrawerID: destDrawerId }); movedFolders.push(x.FolderID); } });
+      readAll_(SHEETS.DOCS).forEach(function (d) { if (sub[d.FolderID] && !bool_(d.Deleted)) updateRow_(SHEETS.DOCS, d._row, { DrawerID: destDrawerId }); });
+    }
+    if (f.DriveFolderID && driveParent) {
+      try { DriveApp.getFolderById(String(f.DriveFolderID)).moveTo(driveParent); } catch (e) { /* leave Drive placement as-is */ }
+    }
+    log_(u, 'move_folder', f.FolderID + ' → ' + (destParentId || destDrawerId));
+    return { id: f.FolderID, parentId: destParentId, drawerId: destDrawerId, movedFolders: movedFolders, drawerChanged: drawerChanged };
   });
 }
 

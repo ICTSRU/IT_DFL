@@ -77,7 +77,7 @@
         switch (action) {
           case 'bootstrap':
             return resolve(JSON.parse(JSON.stringify({ user: { email: 'demo@sr.edu.sa', name: 'Demo User', role: 'Admin' },
-              config: { libraryName: 'ICTD Digital File Library', maxUploadMB: 40, defaultConf: 'Internal', version: '2.8' }, drawers: drawers, folders: folders, documents: docs })));
+              config: { libraryName: 'ICTD Digital File Library', maxUploadMB: 40, defaultConf: 'Internal', version: '2.9' }, drawers: drawers, folders: folders, documents: docs })));
           case 'addDrawer': var d = { id: nid('DRW'), nameAr: p.nameAr, nameEn: p.nameEn, icon: p.icon, color: p.color, order: drawers.length + 1, active: true, description: p.description || '' };
             drawers.push(d); return resolve(d);
           case 'updateDrawer': i = find(drawers, p.id); Object.assign(drawers[i], { nameAr: p.nameAr, nameEn: p.nameEn, icon: p.icon, color: p.color, description: p.description, active: !!p.active, order: Number(p.order) || drawers[i].order }); return resolve(drawers[i]);
@@ -100,6 +100,18 @@
             return resolve({ id: p.id, deletedDocs: delIds, deletedFolders: Object.keys(ids) });
           }
           case 'updateFolder': i = find(folders, p.id); Object.assign(folders[i], { nameAr: p.nameAr, nameEn: p.nameEn, active: !!p.active, order: Number(p.order) || folders[i].order }); return resolve(folders[i]);
+          case 'moveFolder': {
+            var mi = find(folders, p.id); if (mi < 0) return reject({ code: 'NOT_FOUND', message: 'Folder not found.' });
+            var kof = {}; folders.forEach(function (x) { (kof[x.parentId || ''] = kof[x.parentId || ''] || []).push(x.id); });
+            var st = {}, qq = [p.id]; while (qq.length) { var cc = qq.shift(); st[cc] = 1; (kof[cc] || []).forEach(function (k) { qq.push(k); }); }
+            var destP = p.destParentId || '';
+            if (destP && st[destP]) return reject({ code: 'VALIDATION', message: 'A folder cannot be moved into itself or one of its own subfolders.' });
+            var newDrawer = destP ? folders[find(folders, destP)].drawerId : p.destDrawerId;
+            var changed = folders[mi].drawerId !== newDrawer;
+            folders[mi].parentId = destP; folders[mi].drawerId = newDrawer;
+            if (changed) { folders.forEach(function (x) { if (st[x.id]) x.drawerId = newDrawer; }); docs.forEach(function (d) { if (st[d.folderId]) d.drawerId = newDrawer; }); }
+            return resolve(JSON.parse(JSON.stringify({ id: p.id, parentId: destP, drawerId: newDrawer, movedFolders: Object.keys(st), drawerChanged: changed })));
+          }
           case 'addDocument':
             if (!p.upload && !p.link) return reject({ code: 'VALIDATION', message: 'Please attach a file or paste a Google Drive link.' });
             var nd = { id: nid('DOC'), title: p.title, drawerId: p.drawerId, folderId: p.folderId, date: p.date, owner: p.owner, ownerEmail: p.ownerEmail || '', tags: p.tags || [],

@@ -2,6 +2,13 @@
 
 Version numbers use one digit after the decimal point (… 1.9 → 2.0).
 
+## v2.9 — 2026-12-13
+
+- Added **Move folder** (نقل المجلد): a folder manager/admin can relocate a folder — **with its entire contents** (all subfolders and documents) — to another drawer or inside another folder. A "نقل المجلد / Move folder" button sits in the folder header.
+  - The move dialog offers a drawer selector and an indented destination list (choose "Drawer root" for a top-level folder, or any folder to nest inside). The folder itself and its own subfolders are excluded, so a folder can't be moved into itself or a descendant (enforced server-side too).
+  - Moving across drawers re-stamps the drawer on the whole subtree (subfolders + documents) so everything stays consistent, and the matching Google Drive folder is moved under the destination's Drive folder. Logged to the Audit Log as `move_folder`.
+- Version bumped to 2.9.
+
 ## v2.8 — 2026-12-10
 
 - Fixed low-contrast text on the **"New subfolder / مجلد فرعي جديد"** add-card: it inherited the white-on-dark styling meant for the drawer background, making it nearly invisible on the light subfolder section. It now uses readable purple text, border and icon (with a dark-mode variant).

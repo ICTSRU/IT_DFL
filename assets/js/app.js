@@ -183,6 +183,50 @@
   }
   function folderChildren(id) { return (S.childF[id || ''] || []).slice().sort(function (a, b) { return (a.order - b.order) || String(a.id).localeCompare(b.id); }); }
   function folderAncestors(f) { var arr = [], cur = f, g = 0; while (cur && g++ < 50) { arr.unshift(cur); cur = cur.parentId ? S.fById[cur.parentId] : null; } return arr; }
+  function folderSubtreeIds(id) { var ids = {}, q = [id], g = 0; while (q.length && g++ < 2000) { var c = q.shift(); ids[c] = 1; folderChildren(c).forEach(function (k) { q.push(k.id); }); } return ids; }
+
+  /* ---------------- move folder ---------------- */
+  var MOVE = { id: '' };
+  function moveDestOptions(drawerId, exclude) {
+    // indent each folder by depth within the drawer; skip the moved subtree
+    var out = '<option value="">— ' + esc(t('drawerRoot')) + ' —</option>';
+    function walk(parentId, depth) {
+      folderChildren(parentId).filter(function (f) { return f.drawerId === drawerId && !exclude[f.id]; }).forEach(function (f) {
+        out += '<option value="' + esc(f.id) + '">' + '　'.repeat(depth) + esc(nm(f)) + '</option>';
+        walk(f.id, depth + 1);
+      });
+    }
+    walk('', 0);
+    return out;
+  }
+  function openMoveFolder(id) {
+    var f = S.fById[id]; if (!f) return;
+    MOVE = { id: id, exclude: folderSubtreeIds(id) };
+    var curDrawer = f.drawerId;
+    var body = '<p class="hint" style="margin:0 0 12px">' + esc(t('moveFolderHelp')) + '</p>' +
+      '<p><b><bdi>' + icon('folder') + ' ' + esc(nm(f)) + '</bdi></b></p>' +
+      '<div class="row2"><div class="field"><label class="f" for="mv-drawer">' + esc(t('fDrawer')) + '</label><select class="in" id="mv-drawer">' +
+      S.drawers.map(function (x) { return '<option value="' + esc(x.id) + '"' + (x.id === curDrawer ? ' selected' : '') + '>' + esc(nm(x)) + '</option>'; }).join('') + '</select></div>' +
+      '<div class="field"><label class="f" for="mv-folder">' + esc(t('moveDest')) + '</label><select class="in" id="mv-folder">' + moveDestOptions(curDrawer, MOVE.exclude) + '</select></div></div>' +
+      '<div class="err" id="m-err" role="alert"></div>';
+    modal(t('moveFolder'), body, '<button class="btn secondary" data-act="close-modal">' + esc(t('cancel')) + '</button><button class="btn" id="mv-go" data-act="do-move">' + icon('folder-input') + esc(t('moveBtn')) + '</button>', { cls: 'sm', sticky: true });
+  }
+  function doMoveFolder() {
+    var err = $('#m-err'), btn = $('#mv-go');
+    var destDrawerId = $('#mv-drawer').value, destParentId = $('#mv-folder').value;
+    btn.disabled = true; btn.innerHTML = icon('loader-circle', 'spin') + esc(t('moving'));
+    api('moveFolder', { id: MOVE.id, destDrawerId: destDrawerId, destParentId: destParentId }).then(function (r) {
+      // apply the move to local state: moved folder re-parented, whole subtree re-drawered
+      var moved = S.fById[r.id]; if (moved) { moved.parentId = r.parentId || ''; moved.drawerId = r.drawerId; }
+      if (r.drawerChanged) {
+        var ids = folderSubtreeIds(r.id);
+        S.folders.forEach(function (x) { if (ids[x.id]) x.drawerId = r.drawerId; });
+        S.docs.forEach(function (dd) { if (ids[dd.folderId]) dd.drawerId = r.drawerId; });
+      }
+      reindex(); closeModal(); toast(t('folderMoved'));
+      go('#/f/' + r.id);
+    }).catch(function (e) { btn.disabled = false; btn.innerHTML = icon('folder-input') + esc(t('moveBtn')); handleErr(e, err); });
+  }
   function owners() { var m = {}; S.docs.forEach(function (d) { if (d.owner) m[d.owner] = 1; }); return Object.keys(m).sort(); }
   function tagStats() {
     var m = {}; S.docs.forEach(function (d) { (d.tags || []).forEach(function (g) { var k = g.toLowerCase(); m[k] = m[k] || { tag: g, n: 0 }; m[k].n++; }); });
@@ -422,6 +466,7 @@
       (fEdit(f) ? '<button class="btn secondary" data-act="bulk-upload" data-drawer="' + esc(d.id) + '" data-folder="' + esc(id) + '">' + icon('upload') + esc(t('bulkUpload')) + '</button>' : '') +
       (fEdit(f) ? '<button class="btn" data-act="add-doc" data-drawer="' + esc(d.id) + '" data-folder="' + esc(id) + '">' + icon('file-plus') + esc(t('addDoc')) + '</button>' : '') +
       (fManage(f) ? '<button class="btn secondary" data-act="folder-access" data-id="' + esc(id) + '">' + icon('key-round') + esc(t('folderAccess')) + '</button>' : '') +
+      (fManage(f) ? '<button class="btn secondary" data-act="move-folder" data-id="' + esc(id) + '">' + icon('folder-input') + esc(t('moveFolder')) + '</button>' : '') +
       (fManage(f) ? '<button class="btn secondary" data-act="edit-folder" data-id="' + esc(id) + '">' + icon('pencil') + esc(t('edit')) + '</button>' : '') + '</div>' +
       sub +
       (showSub ? '<h3 class="sec-h">' + icon('file-text') + esc(t('documents')) + (list.length ? ' <span class="chip sm">' + list.length + '</span>' : '') + '</h3>' : '') +
@@ -870,7 +915,7 @@
   /* ---------------- audit log (Admin) ---------------- */
   var AUDIT = { rows: [], filter: '' };
   function actionLabel(a) { var k = 'act_' + String(a || '').trim(); var v = t(k); return v === k ? (a || '') : v; }
-  function actionClass(a) { a = String(a || ''); if (a.indexOf('delete') >= 0 || a === 'denied' || a === 'grant_remove') return 'bad'; if (a.indexOf('add') >= 0 || a.indexOf('import') >= 0) return 'ok'; if (a.indexOf('edit') >= 0 || a === 'save_user' || a === 'grant_save' || a === 'folder_access') return 'warn'; return 'info'; }
+  function actionClass(a) { a = String(a || ''); if (a.indexOf('delete') >= 0 || a === 'denied' || a === 'grant_remove') return 'bad'; if (a.indexOf('add') >= 0 || a.indexOf('import') >= 0) return 'ok'; if (a.indexOf('edit') >= 0 || a.indexOf('move') >= 0 || a === 'save_user' || a === 'grant_save' || a === 'folder_access') return 'warn'; return 'info'; }
   function openAuditLog() {
     AUDIT = { rows: [], filter: '' };
     modal(t('auditTitle'),
@@ -982,6 +1027,8 @@
     'edit-folder': function (el) { openFolderForm(S.fById[el.getAttribute('data-id')]); },
     'del-folder': function (el) { confirmDeleteFolder(el.getAttribute('data-id')); },
     'do-del-folder': function (el) { doDeleteFolder(el.getAttribute('data-id'), el.getAttribute('data-force') === '1'); },
+    'move-folder': function (el) { openMoveFolder(el.getAttribute('data-id')); },
+    'do-move': function () { doMoveFolder(); },
     'save-drawer': saveDrawer, 'save-folder': saveFolder,
     'add-doc': function (el) { openDocForm(null, { drawerId: el.getAttribute('data-drawer') || '', folderId: el.getAttribute('data-folder') || '' }); },
     'bulk-upload': function (el) { openBulkUpload({ drawerId: el.getAttribute('data-drawer') || '', folderId: el.getAttribute('data-folder') || '' }); },
@@ -1039,6 +1086,7 @@
     if (id === 'm-drawer') { var fs = $('#m-folder'); fs.innerHTML = folderOptions(e.target.value, ''); return; }
     if (id === 'bk-drawer') { var bf = $('#bk-folder'); if (bf) bf.innerHTML = folderOptions(e.target.value, ''); return; }
     if (id === 'im-drawer') { var imf = $('#im-folder'); if (imf) imf.innerHTML = folderOptions(e.target.value, ''); return; }
+    if (id === 'mv-drawer') { var mvf = $('#mv-folder'); if (mvf) mvf.innerHTML = moveDestOptions(e.target.value, (MOVE && MOVE.exclude) || {}); return; }
     if (id === 'bk-file') { addBulkFiles(e.target.files); e.target.value = ''; return; }
     if (id === 'm-file') { setFile(e.target.files && e.target.files[0]); return; }
     var map = { 'f-drawer': 'drawerId', 'f-folder': 'folderId', 'f-owner': 'owner', 'f-tag': 'tag', 'f-from': 'from', 'f-to': 'to', 'f-status': 'status', 'f-conf': 'conf' };
