@@ -2,6 +2,15 @@
 
 Version numbers use one digit after the decimal point (… 1.9 → 2.0).
 
+## v3.0 — 2026-12-14
+
+- Added **automatic sign-in** from the browser's Google session. When the page loads, a returning @sr.edu.sa user whose Google account is already signed into the browser is logged in silently (no click) — a brief "Signing in…" screen shows while Google is consulted, then the library opens.
+  - Uses Google Identity Services `auto_select` (now on by default) with a 3.5-second fallback: if a silent credential isn't available (first-ever visit, several Google accounts, or signed out of Google), the branded ITOC sign-in screen appears as before.
+  - The sign-in screen now has a **"Sign in automatically on this browser / تسجيل الدخول تلقائيًا في هذا المتصفح"** checkbox (on by default). Unticking it opts out of auto sign-in on that device (useful for shared machines); **Sign out** still disables auto-select until the next manual sign-in.
+  - Domain restriction (@sr.edu.sa) and sign-in logging are unchanged; the server still verifies every token.
+- Note: Google requires an explicit sign-in + consent once per browser/account; automatic sign-in applies to **returning** users from then on — a first-ever visit still needs one manual sign-in.
+- Version bumped to 3.0.
+
 ## v2.9 — 2026-12-13
 
 - Added **Move folder** (نقل المجلد): a folder manager/admin can relocate a folder — **with its entire contents** (all subfolders and documents) — to another drawer or inside another folder. A "نقل المجلد / Move folder" button sits in the folder header.

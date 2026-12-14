@@ -19,6 +19,7 @@
   var FORM = {};
   var refreshResolver = null;
   var gisReady = false;
+  var autoTimer = null;        // fallback timer for automatic sign-in on load
 
   /* ---------------- helpers ---------------- */
   function blankFilters() { return { drawerId: '', folderId: '', owner: '', tag: '', from: '', to: '', status: '', conf: '' }; }
@@ -106,13 +107,15 @@
     whenGoogle(function (ok) {
       if (!ok) return cb && cb(false);
       if (!gisReady) {
-        google.accounts.id.initialize({ client_id: CFG.GOOGLE_CLIENT_ID, callback: onCredential, hd: CFG.ALLOWED_DOMAIN, auto_select: store('ictd_lib_skip') === '1', cancel_on_tap_outside: true, use_fedcm_for_prompt: true });
+        // auto_select ON by default → returning @sr.edu.sa users with a single browser session sign in automatically; opt-out disables it
+        google.accounts.id.initialize({ client_id: CFG.GOOGLE_CLIENT_ID, callback: onCredential, hd: CFG.ALLOWED_DOMAIN, auto_select: store('ictd_lib_optout') !== '1', cancel_on_tap_outside: true, use_fedcm_for_prompt: true });
         gisReady = true;
       }
       cb && cb(true);
     });
   }
   function onCredential(resp) {
+    if (autoTimer) { clearTimeout(autoTimer); autoTimer = null; }
     if (!resp || !resp.credential || !setToken(resp.credential)) return;
     if (refreshResolver) { var r = refreshResolver; refreshResolver = null; r(); return; }
     boot(true);
@@ -306,13 +309,16 @@
           '<ol class="steps"><li><span class="n">1</span><span>' + esc(t('step1')) + '</span></li>' +
           '<li><span class="n">2</span><span>' + esc(t('step2')) + '</span></li>' +
           '<li><span class="n">3</span><span>' + esc(t('step3')) + '</span></li></ol>' +
-          '<label class="skip"><input type="checkbox" id="skip-next"' + (store('ictd_lib_skip') === '1' ? ' checked' : '') + '> ' + esc(t('skipNext')) + '</label>'
+          '<label class="skip"><input type="checkbox" id="skip-next"' + (store('ictd_lib_optout') !== '1' ? ' checked' : '') + '> ' + esc(t('autoLogin')) + '</label>'
         : '<div class="cfgwarn">' + esc(t('notConfigured')) + '</div>') +
       '<div class="lc-foot">' + esc(t('signinFoot')) + '</div>' +
       '<div class="lc-demo"><a class="btn secondary sm" href="?demo=1">' + icon('eye') + esc(t('tryDemo')) + '</a></div>' +
       '</div></div>' + footer() + '</div>';
     var skip = $('#skip-next');
-    if (skip) skip.addEventListener('change', function () { store('ictd_lib_skip', skip.checked ? '1' : '0'); });
+    if (skip) skip.addEventListener('change', function () {
+      store('ictd_lib_optout', skip.checked ? '0' : '1');
+      try { if (window.google && google.accounts && google.accounts.id) { if (skip.checked) google.accounts.id.initialize({ client_id: CFG.GOOGLE_CLIENT_ID, callback: onCredential, hd: CFG.ALLOWED_DOMAIN, auto_select: true, cancel_on_tap_outside: true, use_fedcm_for_prompt: true }); else google.accounts.id.disableAutoSelect(); } } catch (e) { /* ignore */ }
+    });
     var ub = $('#uni-btn');
     if (ub) ub.addEventListener('click', function () { try { if (window.google && google.accounts && google.accounts.id) google.accounts.id.prompt(); } catch (e) { /* ignore */ } });
     if (cfgOk) initGoogle(function (ok) {
@@ -1114,10 +1120,19 @@
   function init() {
     var saved = store('ictd_lib_lang'); S.lang = saved === 'en' ? 'en' : 'ar'; setDir(); applyTheme();
     if (DEMO) { boot(false); return; }
-    if (configured()) initGoogle();
     var tok = sess('ictd_lib_tok');
     if (tok && setToken(tok) && tokenValid(60)) { boot(false); return; }
-    sess('ictd_lib_tok', null); renderLogin();
+    sess('ictd_lib_tok', null);
+    if (configured() && store('ictd_lib_optout') !== '1') { autoSignIn(); } else { if (configured()) initGoogle(); renderLogin(); }
+  }
+  // Silently sign in from the browser's Google session; fall back to the branded screen if it can't.
+  function autoSignIn() {
+    showLoader(t('signingIn'));
+    initGoogle(function (ok) {
+      if (!ok) { hideLoader(); renderLogin(); return; }
+      autoTimer = setTimeout(function () { autoTimer = null; hideLoader(); renderLogin(); }, 3500);
+      try { google.accounts.id.prompt(); } catch (e) { clearTimeout(autoTimer); autoTimer = null; hideLoader(); renderLogin(); }
+    });
   }
   init();
 })();
